@@ -30,6 +30,10 @@ namespace RowadUmrahSystem.Web.ViewModels.Api
         string FullName,
         string PhoneNumber);
 
+    public sealed record ChangePasswordRequestDto(
+        string CurrentPassword,
+        string NewPassword);
+
     public sealed record AuthPermissionsDto(
         bool CanAccessDashboard,
         bool CanViewNotifications,
@@ -71,7 +75,8 @@ namespace RowadUmrahSystem.Web.ViewModels.Api
         string? PhoneNumber,
         string[] Roles,
         AuthPermissionsDto? Permissions = null,
-        string? Gender = null);
+        string? Gender = null,
+        string? ProfilePhotoUrl = null);
 
     public sealed record LoginResponseDto(
         bool Succeeded,

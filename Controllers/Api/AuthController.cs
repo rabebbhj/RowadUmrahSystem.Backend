@@ -20,21 +20,33 @@ namespace RowadUmrahSystem.Web.Controllers.Api
         private const string EmailVerificationPurpose = "traveler-email-verification";
         private const string PasswordResetPurpose = "traveler-password-reset";
         private const string LoginCodePurpose = "traveler-login-code";
+        private static readonly string[] AllowedPhotoExtensions = [".jpg", ".jpeg", ".png"];
+        private const long MaxPhotoSize = 5 * 1024 * 1024;
+
         private readonly SignInManager<ApplicationUser> _signInManager;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ApplicationDbContext _context;
         private readonly IAuthEmailSender _emailSender;
+        private readonly IWebHostEnvironment _environment;
 
         public AuthController(
             SignInManager<ApplicationUser> signInManager,
             UserManager<ApplicationUser> userManager,
             ApplicationDbContext context,
-            IAuthEmailSender emailSender)
+            IAuthEmailSender emailSender,
+            IWebHostEnvironment environment)
         {
             _signInManager = signInManager;
             _userManager = userManager;
             _context = context;
             _emailSender = emailSender;
+            _environment = environment;
+        }
+
+        private string? PhotoUrl(ApplicationUser? user)
+        {
+            if (string.IsNullOrEmpty(user?.ProfilePhotoPath)) return null;
+            return $"{Request.Scheme}://{Request.Host}{user.ProfilePhotoPath}";
         }
 
         [HttpGet("me")]
@@ -57,7 +69,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 user?.PhoneNumber,
                 roles,
                 user == null ? null : await GetAuthPermissionsAsync(user, roles),
-                user?.Gender));
+                user?.Gender,
+                PhotoUrl(user)));
         }
 
         [HttpPost("login")]
@@ -103,7 +116,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             return Ok(new LoginResponseDto(
                 true,
                 "Login successful.",
-                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender)));
+                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender, PhotoUrl(user))));
         }
 
         [HttpPost("register-traveler")]
@@ -197,7 +210,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             return Ok(new LoginResponseDto(
                 true,
                 "تم تفعيل الحساب بنجاح.",
-                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender)));
+                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender, PhotoUrl(user))));
         }
 
         [HttpPost("resend-email-code")]
@@ -295,7 +308,67 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             }
 
             var roles = (await _userManager.GetRolesAsync(user)).ToArray();
-            return Ok(new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender));
+            return Ok(new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender, PhotoUrl(user)));
+        }
+
+        [Authorize]
+        [HttpPost("profile/photo")]
+        [RequestSizeLimit(MaxPhotoSize + 4096)]
+        public async Task<IActionResult> UploadProfilePhoto(IFormFile? file)
+        {
+            var user = await _userManager.GetUserAsync(User);
+            if (user == null) return Unauthorized();
+
+            if (file == null || file.Length == 0)
+                return BadRequest(new { message = "الرجاء اختيار صورة." });
+
+            if (file.Length > MaxPhotoSize)
+                return BadRequest(new { message = "حجم الصورة يتجاوز 5 MB." });
+
+            var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (!AllowedPhotoExtensions.Contains(extension))
+                return BadRequest(new { message = "الصيغة غير مدعومة. المسموح: JPG، PNG." });
+
+            var folder = Path.Combine(_environment.WebRootPath, "uploads", "profile", user.Id);
+            Directory.CreateDirectory(folder);
+
+            var safeFileName = Guid.NewGuid() + extension;
+            var filePath = Path.Combine(folder, safeFileName);
+
+            // Delete old photo if present
+            if (!string.IsNullOrEmpty(user.ProfilePhotoPath))
+            {
+                var oldFull = Path.Combine(_environment.WebRootPath, user.ProfilePhotoPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+                if (System.IO.File.Exists(oldFull)) System.IO.File.Delete(oldFull);
+            }
+
+            using (var stream = new FileStream(filePath, FileMode.Create))
+                await file.CopyToAsync(stream);
+
+            user.ProfilePhotoPath = $"/uploads/profile/{user.Id}/{safeFileName}";
+            await _userManager.UpdateAsync(user);
+
+            return Ok(new { profilePhotoUrl = PhotoUrl(user) });
+        }
+
+        [Authorize]
+        [HttpPost("change-password")]
+        public async Task<ActionResult<LoginResponseDto>> ChangePassword([FromBody] ChangePasswordRequestDto request)
+        {
+            var user = await _userManager.GetUserAsync(User);
+            if (user == null) return Unauthorized();
+
+            if (string.IsNullOrWhiteSpace(request.CurrentPassword) || string.IsNullOrWhiteSpace(request.NewPassword))
+                return BadRequest(new LoginResponseDto(false, "الحقول مطلوبة.", null));
+
+            if (request.NewPassword.Length < 6)
+                return BadRequest(new LoginResponseDto(false, "كلمة المرور الجديدة 6 أحرف على الأقل.", null));
+
+            var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+            if (!result.Succeeded)
+                return BadRequest(new LoginResponseDto(false, BuildIdentityErrorMessage(result), null));
+
+            return Ok(new LoginResponseDto(true, "تم تغيير كلمة المرور بنجاح.", null));
         }
 
         [HttpPost("logout")]
@@ -404,7 +477,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
         private async Task<LoginResponseDto> SignedInResponseAsync(ApplicationUser user, string message)
         {
             var roles = (await _userManager.GetRolesAsync(user)).ToArray();
-            return new LoginResponseDto(true, message, new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender));
+            return new LoginResponseDto(true, message, new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender, PhotoUrl(user)));
         }
 
         private async Task<AuthPermissionsDto> GetAuthPermissionsAsync(ApplicationUser user, IReadOnlyCollection<string> roles)

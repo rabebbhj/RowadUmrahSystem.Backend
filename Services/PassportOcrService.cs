@@ -3,6 +3,9 @@ using Azure.AI.DocumentIntelligence;
 using Docnet.Core;
 using Docnet.Core.Models;
 using Microsoft.AspNetCore.Http;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 
@@ -603,21 +606,38 @@ namespace RowadUmrahSystem.Web.Services
                 .Where(path => !string.Equals(path, physicalPath, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
+            var preprocessedPaths = new List<string>();
+
             try
             {
                 var chunks = new List<string>();
 
                 foreach (string inputPath in inputPaths)
                 {
-                    chunks.Add(await RunTesseractAsync(executablePath, language, inputPath, "6"));
+                    // --- original image (colour / greyscale) ---
+                    // PSM 3 = fully automatic (best for varied document layouts)
+                    // PSM 11 = sparse text (catches isolated dates and numbers)
+                    chunks.Add(await RunTesseractAsync(executablePath, language, inputPath, "3"));
                     chunks.Add(await RunTesseractAsync(executablePath, language, inputPath, "11"));
+
+                    // --- preprocessed image (upscaled + binarized) ---
+                    // The binarized copy sharpens MRZ characters significantly.
+                    // PSM 6 = uniform block → ideal for the dense, fixed-width MRZ strip.
+                    // PSM 11 = sparse text → catches fields above the MRZ.
+                    string? preProcessedPath = PreprocessImageForOcr(inputPath);
+                    if (preProcessedPath != null)
+                    {
+                        preprocessedPaths.Add(preProcessedPath);
+                        chunks.Add(await RunTesseractAsync(executablePath, language, preProcessedPath, "6"));
+                        chunks.Add(await RunTesseractAsync(executablePath, language, preProcessedPath, "11"));
+                    }
                 }
 
                 return string.Join("\n", chunks);
             }
             finally
             {
-                foreach (string temporaryPath in temporaryPaths)
+                foreach (string temporaryPath in temporaryPaths.Concat(preprocessedPaths))
                 {
                     try
                     {
@@ -678,6 +698,45 @@ namespace RowadUmrahSystem.Web.Services
             return outputPaths;
         }
 
+        /// <summary>
+        /// Produces a preprocessed (grayscale → contrast → binarized) copy of the image at
+        /// <paramref name="inputPath"/> and returns the path of the new temporary file.
+        /// Returns null when the image cannot be opened (unsupported format, corrupt file, …).
+        /// </summary>
+        private static string? PreprocessImageForOcr(string inputPath)
+        {
+            try
+            {
+                using var image = Image.Load<L8>(inputPath);
+
+                // Upscale images that are too small – Tesseract accuracy drops below ~300 DPI
+                // equivalent; a width of 1 500 px is a reasonable floor for ID-sized documents.
+                if (image.Width < 1500)
+                {
+                    int scaledHeight = (int)Math.Round(image.Height * (1500.0 / image.Width));
+                    image.Mutate(x => x.Resize(1500, scaledHeight, KnownResamplers.Lanczos3));
+                }
+
+                // Sharpen slightly to recover edges lost by phone optics.
+                image.Mutate(x => x.GaussianSharpen(0.8f));
+
+                // Stretch contrast so that bright backgrounds become white and dark ink becomes black.
+                image.Mutate(x => x.Contrast(1.6f));
+
+                // Hard binarization: everything below the midpoint becomes black, the rest white.
+                // This makes MRZ fonts crisp and removes background texture noise.
+                image.Mutate(x => x.BinaryThreshold(0.50f));
+
+                string outPath = Path.Combine(Path.GetTempPath(), $"rowad-ocr-pre-{Guid.NewGuid():N}.png");
+                image.Save(outPath);
+                return outPath;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static void WriteTopDownBgraBmp(string path, int width, int height, byte[] bgraPixels)
         {
             const int fileHeaderSize = 14;
@@ -727,6 +786,9 @@ namespace RowadUmrahSystem.Web.Services
             startInfo.ArgumentList.Add(language);
             startInfo.ArgumentList.Add("--psm");
             startInfo.ArgumentList.Add(pageSegmentationMode);
+            // OEM 1 = LSTM only — more accurate than the default Legacy+LSTM hybrid (OEM 3)
+            startInfo.ArgumentList.Add("--oem");
+            startInfo.ArgumentList.Add("1");
 
             using var process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("Tesseract OCR is not installed.");
@@ -1275,6 +1337,29 @@ namespace RowadUmrahSystem.Web.Services
                 "DZA" => "الجزائر",
                 "MAR" => "المغرب",
                 "TUN" => "تونس",
+                "IRQ" => "العراق",
+                "PSE" => "فلسطين",
+                "YEM" => "اليمن",
+                "OMN" => "عُمان",
+                "QAT" => "قطر",
+                "ARE" => "الإمارات",
+                "BHR" => "البحرين",
+                "TUR" => "تركيا",
+                "PAK" => "باكستان",
+                "BGD" => "بنغلاديش",
+                "IND" => "الهند",
+                "IDN" => "إندونيسيا",
+                "PHL" => "الفلبين",
+                "NPL" => "نيبال",
+                "LKA" => "سريلانكا",
+                "NGA" => "نيجيريا",
+                "SEN" => "السنغال",
+                "GMB" => "غامبيا",
+                "MDV" => "جزر المالديف",
+                "AFG" => "أفغانستان",
+                "SDN" => "السودان",
+                "IRN" => "إيران",
+                "SOM" => "الصومال",
                 _ => string.Empty
             };
         }

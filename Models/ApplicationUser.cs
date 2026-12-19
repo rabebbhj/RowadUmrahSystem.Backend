@@ -13,5 +13,7 @@ namespace RowadUmrahSystem.Web.Models
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         public DateTime? LastLoginAt { get; set; }
+
+        public string? ProfilePhotoPath { get; set; }
     }
 }
