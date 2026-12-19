@@ -67,6 +67,15 @@ public sealed class AssistantController(IVoiceAssistantService service, IAntifor
         try { return await action(); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(504, new { message = "انتهت مهلة المساعد. حاول مرة أخرى." }); }
         catch (Exception ex) when (ex is VoiceProviderException or HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
-        { return StatusCode(503, new { message = "المساعد الصوتي غير متاح الآن. حاول لاحقاً." }); }
+        {
+            Console.WriteLine($"[Ruwad] Assistant error ({ex.GetType().Name}): {ex.Message}");
+            var userMessage = ex switch
+            {
+                VoiceProviderException => "المساعد الصوتي غير مفعّل. تحقق من إعدادات الخدمة.",
+                HttpRequestException => "تعذر الاتصال بخدمة الذكاء الاصطناعي. حاول لاحقاً.",
+                _ => "المساعد الصوتي غير متاح الآن. حاول لاحقاً."
+            };
+            return StatusCode(503, new { message = userMessage });
+        }
     }
 }

@@ -10,7 +10,7 @@ namespace RowadUmrahSystem.Web.Services;
 public sealed class VoiceAssistantOptions
 {
     public string ApiKey { get; set; } = "";
-    public string ChatModel { get; set; } = "gpt-4o-mini";
+    public string ChatModel { get; set; } = "gpt-4o";
     public string TranscriptionModel { get; set; } = "whisper-1";
     public string SpeechModel { get; set; } = "gpt-4o-mini-tts";
     public string SpeechVoice { get; set; } = "ash";
@@ -169,7 +169,7 @@ public sealed class VoiceAssistantService(HttpClient client, IOptions<VoiceAssis
             messages.Add(new { role = "system", content = "المستخدم يتحدث بالصوت. أجب بجملتين أو ثلاث فقط. كن مختصراً وواضحاً. لا تكتب قوائم طويلة. إذا طلب دعاءً اكتب النص فقط بدون شرح." });
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
-            Content = JsonContent.Create(new { model = settings.ChatModel, messages, temperature = .45, max_completion_tokens = isVoice ? 400 : 2000 })
+            Content = JsonContent.Create(new { model = settings.ChatModel, messages, temperature = .7, max_completion_tokens = isVoice ? 800 : 2000 })
         };
         using var response = await SendAsync(request, ct);
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
