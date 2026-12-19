@@ -56,7 +56,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 user?.FullName,
                 user?.PhoneNumber,
                 roles,
-                user == null ? null : await GetAuthPermissionsAsync(user, roles)));
+                user == null ? null : await GetAuthPermissionsAsync(user, roles),
+                user?.Gender));
         }
 
         [HttpPost("login")]
@@ -102,7 +103,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             return Ok(new LoginResponseDto(
                 true,
                 "Login successful.",
-                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles))));
+                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender)));
         }
 
         [HttpPost("register-traveler")]
@@ -196,7 +197,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             return Ok(new LoginResponseDto(
                 true,
                 "تم تفعيل الحساب بنجاح.",
-                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles))));
+                new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender)));
         }
 
         [HttpPost("resend-email-code")]
@@ -294,7 +295,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             }
 
             var roles = (await _userManager.GetRolesAsync(user)).ToArray();
-            return Ok(new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles)));
+            return Ok(new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender));
         }
 
         [HttpPost("logout")]
@@ -403,7 +404,7 @@ namespace RowadUmrahSystem.Web.Controllers.Api
         private async Task<LoginResponseDto> SignedInResponseAsync(ApplicationUser user, string message)
         {
             var roles = (await _userManager.GetRolesAsync(user)).ToArray();
-            return new LoginResponseDto(true, message, new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles)));
+            return new LoginResponseDto(true, message, new AuthUserDto(true, user.Email, user.FullName, user.PhoneNumber, roles, await GetAuthPermissionsAsync(user, roles), user.Gender));
         }
 
         private async Task<AuthPermissionsDto> GetAuthPermissionsAsync(ApplicationUser user, IReadOnlyCollection<string> roles)

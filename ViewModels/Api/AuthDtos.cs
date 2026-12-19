@@ -70,7 +70,8 @@ namespace RowadUmrahSystem.Web.ViewModels.Api
         string? FullName,
         string? PhoneNumber,
         string[] Roles,
-        AuthPermissionsDto? Permissions = null);
+        AuthPermissionsDto? Permissions = null,
+        string? Gender = null);
 
     public sealed record LoginResponseDto(
         bool Succeeded,

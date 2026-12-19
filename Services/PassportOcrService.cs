@@ -232,39 +232,67 @@ namespace RowadUmrahSystem.Web.Services
                 imagePath.TrimStart('/').Replace("/", Path.DirectorySeparatorChar.ToString()));
             if (!File.Exists(physicalPath)) throw new FileNotFoundException("Visa image was not found.", physicalPath);
 
-            string text = await ReadTextWithTesseractAsync(_configuration["Tesseract:ExecutablePath"] ?? "tesseract", _configuration["Tesseract:Language"] ?? "eng", physicalPath);
+            // Visas contain both Arabic and Latin text; prefer eng+ara for better coverage
+            string language = _configuration["Tesseract:VisaLanguage"]
+                ?? _configuration["Tesseract:Language"]
+                ?? "eng+ara";
+            string text = await ReadTextWithTesseractAsync(_configuration["Tesseract:ExecutablePath"] ?? "tesseract", language, physicalPath);
             return ParseVisaText(text);
         }
 
         public static VisaOcrResult ParseVisaText(string text)
         {
             var result = new VisaOcrResult();
-            var lines = text.Split('\n').Select(line => line.Replace(" ", "").Trim().ToUpperInvariant()).ToList();
-            var mrzIndex = lines.FindIndex(line => line.StartsWith("V<") || line.StartsWith("VS") || line.StartsWith("VC"));
+            var lines = text.Split('\n').Select(line => NormalizeMrzLine(line)).ToList();
+
+            // Visa MRZ: line 1 starts with V< (or VS/VC), line 2 is the data line
+            var mrzIndex = lines.FindIndex(line =>
+                line.StartsWith("V<") || line.StartsWith("VS") || line.StartsWith("VC") ||
+                line.StartsWith("V0") || // OCR: O → 0 error
+                Regex.IsMatch(line, @"^V[A-Z<][A-Z]{3}"));
+
             if (mrzIndex >= 0 && mrzIndex + 1 < lines.Count)
             {
                 var second = lines[mrzIndex + 1];
-                var match = System.Text.RegularExpressions.Regex.Match(second, "^([A-Z0-9<]{9})[0-9<][A-Z<]{3}([0-9]{6})[0-9<][MF<]([0-9]{6})");
+                // Apply OCR noise correction before matching
+                string corrected = second;
+                var match = Regex.Match(corrected, @"^([A-Z0-9<]{9})([0-9OQDB<])([A-Z0-9<]{3})([0-9OQDBIS]{6})([0-9OQDB<])([MF<1I])([0-9OQDBIS]{6})");
                 if (match.Success)
                 {
-                    result.PassportNumber = match.Groups[1].Value.Replace("<", "");
-                    result.ValidUntil = ParseYyMmDd(match.Groups[3].Value);
+                    string passportRaw = match.Groups[1].Value.Replace("<", "");
+                    result.PassportNumber = CleanMrzValue(passportRaw);
+                    string expiryRaw = ToMrzDigits(match.Groups[7].Value);
+                    result.ValidUntil = ParseYyMmDd(expiryRaw);
                 }
             }
 
-            var number = System.Text.RegularExpressions.Regex.Match(text, @"(?:VISA\s*(?:NO|NUMBER|#)|رقم\s*التأشيرة)[^0-9]{0,12}([0-9]{6,12})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            // Visa number: support multiple Arabic and French/English labels
+            var number = Regex.Match(text,
+                @"(?:VISA\s*(?:NO|NUMBER|NUM|#|N[°º]?)|رقم\s*(?:التأشيرة|تأشيرة)|N[°º]\s*(?:VISA|VISE))[^0-9]{0,15}([0-9]{6,15})",
+                RegexOptions.IgnoreCase);
             if (number.Success) result.VisaNumber = number.Groups[1].Value;
 
-            var dates = System.Text.RegularExpressions.Regex.Matches(text, @"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b|\b(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})\b")
-                .Select(item => item.Groups[3].Success
-                    ? TryDate(item.Groups[3].Value, item.Groups[2].Value, item.Groups[1].Value)
-                    : TryDate(item.Groups[4].Value, item.Groups[5].Value, item.Groups[6].Value))
-                .Where(date => date.HasValue && date.Value.Year >= 2000)
-                .Select(date => date!.Value)
-                .OrderBy(date => date)
-                .ToList();
-            if (dates.Count >= 2) result.ValidFrom = dates[0];
-            result.ValidUntil ??= dates.Count > 0 ? dates[^1] : null;
+            // Labelled dates (more reliable than position-based scan)
+            result.ValidFrom ??= ExtractVisualDate(text,
+                "DATE OF ISSUE", "ISSUE DATE", "ISSUED", "VALID FROM", "DATE D'EMISSION", "تاريخ الإصدار", "تاريخ اصدار");
+            result.ValidUntil ??= ExtractVisualDate(text,
+                "DATE OF EXPIRY", "EXPIRY DATE", "EXPIRATION", "VALID UNTIL", "VALID TO", "DATE D'EXPIRATION", "تاريخ الانتهاء", "صالحة حتى");
+
+            // Fallback: collect all DD/MM/YYYY or YYYY/MM/DD dates on the page
+            if (result.ValidFrom == null || result.ValidUntil == null)
+            {
+                var dates = Regex.Matches(text, @"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b|\b(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})\b")
+                    .Select(item => item.Groups[3].Success
+                        ? TryDate(item.Groups[3].Value, item.Groups[2].Value, item.Groups[1].Value)
+                        : TryDate(item.Groups[4].Value, item.Groups[5].Value, item.Groups[6].Value))
+                    .Where(date => date.HasValue && date.Value.Year >= 2000)
+                    .Select(date => date!.Value)
+                    .OrderBy(date => date)
+                    .ToList();
+                if (result.ValidFrom == null && dates.Count >= 2) result.ValidFrom = dates[0];
+                result.ValidUntil ??= dates.Count > 0 ? dates[^1] : null;
+            }
+
             return result;
         }
 
@@ -287,7 +315,10 @@ namespace RowadUmrahSystem.Web.Services
             }
 
             string executablePath = _configuration["Tesseract:ExecutablePath"] ?? "tesseract";
-            string language = _configuration["Tesseract:Language"] ?? "eng";
+            // Civil IDs contain both Arabic and Latin text; prefer eng+ara, fall back to configured language
+            string language = _configuration["Tesseract:CivilIdLanguage"]
+                ?? _configuration["Tesseract:Language"]
+                ?? "eng+ara";
 
             string text = await ReadTextWithTesseractAsync(executablePath, language, physicalPath);
 
@@ -297,7 +328,10 @@ namespace RowadUmrahSystem.Web.Services
         private async Task<PassportOcrResult> ReadPassportWithTesseractAsync(string physicalPath)
         {
             string executablePath = _configuration["Tesseract:ExecutablePath"] ?? "tesseract";
-            string language = _configuration["Tesseract:Language"] ?? "eng";
+            // eng+ara reads Arabic names on Arab passports; configurable per deployment
+            string language = _configuration["Tesseract:PassportLanguage"]
+                ?? _configuration["Tesseract:Language"]
+                ?? "eng+ara";
 
             string text = await ReadTextWithTesseractAsync(executablePath, language, physicalPath);
 
@@ -345,21 +379,37 @@ namespace RowadUmrahSystem.Web.Services
             string compact = Regex.Replace(normalizedText, @"[^A-Z0-9<]", "");
             string mrzText = Regex.Replace(normalizedText, @"\s+", "");
 
-            string civilId = ExtractCivilId(compact);
+            // TD1 MRZ is the most reliable source for Kuwait Civil ID fields
+            var td1 = TryParseTd1Mrz(text);
+
+            string civilId = (td1?.CivilId.Length == 12 ? td1.CivilId : null)
+                ?? ExtractCivilId(compact);
             string passportNumber = ExtractKuwaitCivilIdPassportNumber(normalizedText, compact);
-            string fullName = ExtractCivilIdName(mrzText);
-            string nationality = compact.Contains("EGY") ? "EGY" : string.Empty;
-            string gender = ExtractCivilIdGender(compact);
+
+            string fullName = (td1 != null && !string.IsNullOrWhiteSpace(td1.FullName) ? td1.FullName : null)
+                ?? ExtractCivilIdName(mrzText);
+
+            string nationality = td1?.Nationality.Length == 3 ? td1.Nationality
+                : compact.Contains("EGY") ? "EGY"
+                : string.Empty;
+
+            string gender = (td1 != null && !string.IsNullOrWhiteSpace(td1.Gender) ? td1.Gender : null)
+                ?? ExtractCivilIdGender(compact);
+
+            string firstName = td1?.FirstName ?? GetNamePart(fullName, 0);
+            string fatherName = td1?.FatherName ?? GetNamePart(fullName, 1);
+            string grandFatherName = td1?.GrandFatherName ?? GetNamePart(fullName, 2);
+            string familyName = td1?.FamilyName ?? GetLastNamePart(fullName);
 
             return new CivilIdOcrResult
             {
                 CivilId = civilId,
                 PassportNumber = passportNumber,
                 FullName = ToArabicName(CleanName(fullName)),
-                FirstNameEnglish = GetNamePart(fullName, 0),
-                FatherNameEnglish = GetNamePart(fullName, 1),
-                GrandFatherNameEnglish = GetNamePart(fullName, 2),
-                FamilyNameEnglish = GetLastNamePart(fullName),
+                FirstNameEnglish = firstName,
+                FatherNameEnglish = fatherName,
+                GrandFatherNameEnglish = grandFatherName,
+                FamilyNameEnglish = familyName,
                 FirstNameArabic = ExtractArabicCivilIdNamePart(text, 0, fullName),
                 FatherNameArabic = ExtractArabicCivilIdNamePart(text, 1, fullName),
                 GrandFatherNameArabic = ExtractArabicCivilIdNamePart(text, 2, fullName),
@@ -367,16 +417,20 @@ namespace RowadUmrahSystem.Web.Services
                 Nationality = ToArabicNationality(NormalizeNationality(nationality)),
                 Gender = ToArabicGender(NormalizeGender(gender)),
                 Profession = ExtractCivilIdProfession(text),
-                DateOfBirth = ExtractCivilIdDate(normalizedText, "BIRTH DATE"),
+                DateOfBirth = td1?.DateOfBirth
+                    ?? ExtractVisualDate(normalizedText, "DATE OF BIRTH", "BIRTH DATE", "تاريخ الميلاد", "BIRTHDATE"),
                 ResidenceNumber = civilId,
-                ResidenceExpiryDate = ExtractCivilIdDate(normalizedText, "EXPIRY DATE"),
-                PassportExpiryDate = ExtractCivilIdDate(normalizedText, "EXPIRY DATE")
+                ResidenceExpiryDate = td1?.ExpiryDate
+                    ?? ExtractVisualDate(normalizedText, "EXPIRY DATE", "EXPIRATION DATE", "DATE OF EXPIRY", "تاريخ الانتهاء", "تاريخ انتهاء"),
+                PassportExpiryDate = td1?.ExpiryDate
+                    ?? ExtractVisualDate(normalizedText, "EXPIRY DATE", "EXPIRATION DATE", "DATE OF EXPIRY", "تاريخ الانتهاء", "تاريخ انتهاء")
             };
         }
 
         private static string ExtractCivilId(string compact)
         {
-            var civilIdMatch = Regex.Match(compact, @"(?<![0-9])2[0-9]{11}(?![0-9])");
+            // Kuwait civil IDs are 12 digits: 1xx = Kuwaiti national, 2xx = expat, 3xx = stateless/bidoon
+            var civilIdMatch = Regex.Match(compact, @"(?<![0-9])[123][0-9]{11}(?![0-9])");
             return civilIdMatch.Success ? civilIdMatch.Value : string.Empty;
         }
 
@@ -1225,6 +1279,126 @@ namespace RowadUmrahSystem.Web.Services
             };
         }
 
+        private class Td1MrzResult
+        {
+            public string CivilId { get; set; } = string.Empty;
+            public string FullName { get; set; } = string.Empty;
+            public string FirstName { get; set; } = string.Empty;
+            public string FatherName { get; set; } = string.Empty;
+            public string GrandFatherName { get; set; } = string.Empty;
+            public string FamilyName { get; set; } = string.Empty;
+            public string Nationality { get; set; } = string.Empty;
+            public string Gender { get; set; } = string.Empty;
+            public DateTime? DateOfBirth { get; set; }
+            public DateTime? ExpiryDate { get; set; }
+        }
+
+        /// <summary>Parses a Kuwait Civil ID TD1 MRZ (3 lines × 30 chars starting with IDKWT).</summary>
+        private static Td1MrzResult? TryParseTd1Mrz(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return null;
+
+            var lines = text
+                .Split('\n', '\r')
+                .Select(NormalizeMrzLine)
+                .Where(l => l.Length >= 25)
+                .ToList();
+
+            // Line 1 starts with IDKWT (or OCR variant 1DKWT)
+            int line1Index = lines.FindIndex(l =>
+                l.StartsWith("IDKWT") ||
+                l.StartsWith("1DKWT") ||
+                Regex.IsMatch(l, @"^ID[A-Z]{3}[A-Z0-9]{9}[0-9]"));
+
+            if (line1Index < 0 || line1Index + 2 >= lines.Count)
+                return null;
+
+            string td1Line1 = lines[line1Index];
+            string td1Line2 = lines[line1Index + 1];
+            string td1Line3 = lines[line1Index + 2];
+
+            // Civil ID: positions 5-13 (doc number, 9 chars) + positions 15-17 (first 3 of optional) = 12 digits
+            string civilId = string.Empty;
+            if (td1Line1.Length >= 14)
+            {
+                string docPart = ToMrzDigits(td1Line1.Substring(5, Math.Min(9, td1Line1.Length - 5)));
+                string optPart = td1Line1.Length >= 18
+                    ? ToMrzDigits(td1Line1.Substring(15, Math.Min(3, td1Line1.Length - 15)))
+                    : string.Empty;
+                var cidMatch = Regex.Match(docPart + optPart, @"[123][0-9]{11}");
+                if (cidMatch.Success)
+                    civilId = cidMatch.Value;
+            }
+
+            // Line 2: DOB(6)+check(1)+Sex(1)+Expiry(6)+check(1)+Nationality(3)
+            if (td1Line2.Length < 18)
+                return null;
+
+            string dobRaw = ToMrzDigits(td1Line2.Substring(0, 6));
+            string genderRaw = td1Line2[7].ToString();
+            string expiryRaw = td1Line2.Length >= 14 ? ToMrzDigits(td1Line2.Substring(8, 6)) : string.Empty;
+            string nationality = td1Line2.Length >= 18
+                ? ToMrzLetters(td1Line2.Substring(15, 3)).Replace("<", "").Trim()
+                : string.Empty;
+
+            DateTime? dob = ParseMrzDate(dobRaw, true);
+            DateTime? expiry = expiryRaw.Length == 6 ? ParseMrzDate(expiryRaw, false) : null;
+
+            if (!dob.HasValue)
+                return null;
+
+            // Line 3: Surname<<GivenNames (TD1 name line, 30 chars padded with <)
+            var nameParts = ExtractNamePartsFromTd1Line3(td1Line3);
+
+            return new Td1MrzResult
+            {
+                CivilId = civilId,
+                FullName = nameParts.FullName,
+                FirstName = nameParts.FirstName,
+                FatherName = nameParts.FatherName,
+                GrandFatherName = nameParts.GrandFatherName,
+                FamilyName = nameParts.FamilyName,
+                Nationality = nationality,
+                Gender = NormalizeMrzGender(genderRaw),
+                DateOfBirth = dob,
+                ExpiryDate = expiry
+            };
+        }
+
+        private static MrzNameParts ExtractNamePartsFromTd1Line3(string line3)
+        {
+            int doubleSepIndex = line3.IndexOf("<<", StringComparison.Ordinal);
+
+            if (doubleSepIndex < 0)
+            {
+                string full = CleanName(line3);
+                return new MrzNameParts
+                {
+                    FullName = full,
+                    FirstName = GetNamePart(full, 0),
+                    FatherName = GetNamePart(full, 1),
+                    GrandFatherName = GetNamePart(full, 2),
+                    FamilyName = GetLastNamePart(full)
+                };
+            }
+
+            string surname = CleanName(line3.Substring(0, doubleSepIndex));
+            string givenRaw = line3.Substring(doubleSepIndex + 2);
+            var givenParts = CleanName(givenRaw)
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string fullName = CleanName($"{string.Join(" ", givenParts)} {surname}");
+
+            return new MrzNameParts
+            {
+                FullName = fullName,
+                FirstName = givenParts.ElementAtOrDefault(0) ?? string.Empty,
+                FatherName = givenParts.ElementAtOrDefault(1) ?? string.Empty,
+                GrandFatherName = givenParts.Length > 2 ? string.Join(" ", givenParts.Skip(2)) : string.Empty,
+                FamilyName = surname
+            };
+        }
+
         private class MrzResult
         {
             public string PassportNumber { get; set; } = string.Empty;
@@ -1396,7 +1570,16 @@ namespace RowadUmrahSystem.Web.Services
 
         private static MrzResult? TryExtractNoisyMrzLine2Fields(string line2)
         {
-            string[] countryCodes = { "EGY", "MLI", "SAU", "DZA", "MAR", "TUN", "SYR", "JOR", "LBN", "IRQ", "KWT", "QAT", "ARE", "OMN", "BHR", "YEM", "PSE", "TUR" };
+            string[] countryCodes = {
+                // Arab countries
+                "EGY", "SAU", "DZA", "MAR", "TUN", "SYR", "JOR", "LBN", "IRQ", "KWT", "QAT", "ARE", "OMN", "BHR", "YEM", "PSE",
+                // South/Southeast Asia (major Umrah pilgrim origins)
+                "PAK", "BGD", "IND", "IDN", "PHL", "NPL", "LKA", "MDV", "AFG",
+                // Africa
+                "MLI", "SEN", "NGA", "GMB", "GNB", "GIN", "MRT", "SDN", "SOM", "ETH", "TZA", "KEN",
+                // Other
+                "TUR", "IRN", "AZE", "UZB", "KAZ", "TJK", "TKM", "KGZ"
+            };
             string? nationality = countryCodes.FirstOrDefault(line2.Contains);
 
             if (string.IsNullOrWhiteSpace(nationality))
@@ -1962,7 +2145,7 @@ namespace RowadUmrahSystem.Web.Services
             if (compact is "SYR" or "SY" or "SYRIA" or "SYRIAN" || value.Contains("SYRI", StringComparison.OrdinalIgnoreCase) || value.Contains("سور", StringComparison.Ordinal))
                 return "SYR";
 
-            if (compact is "MLI" or "MALI")
+            if (compact is "MLI" or "MALI" || value.Contains("MALI", StringComparison.OrdinalIgnoreCase))
                 return "MLI";
 
             if (compact is "SAU" or "SAUDI" || value.Contains("SAUDI", StringComparison.OrdinalIgnoreCase) || value.Contains("سعود", StringComparison.Ordinal))
@@ -1979,6 +2162,48 @@ namespace RowadUmrahSystem.Web.Services
 
             if (compact is "LBN" or "LEBANON" or "LIBAN" || value.Contains("LEBAN", StringComparison.OrdinalIgnoreCase) || value.Contains("LIBAN", StringComparison.OrdinalIgnoreCase) || value.Contains("لبنان", StringComparison.Ordinal))
                 return "LBN";
+
+            if (compact is "PAK" or "PAKISTAN" || value.Contains("PAKISTAN", StringComparison.OrdinalIgnoreCase) || value.Contains("پاکستان", StringComparison.Ordinal))
+                return "PAK";
+
+            if (compact is "BGD" or "BANGLADESH" || value.Contains("BANGLADESH", StringComparison.OrdinalIgnoreCase) || value.Contains("বাংলাদেশ", StringComparison.Ordinal))
+                return "BGD";
+
+            if (compact is "IND" or "INDIA" or "INDIAN" || value.Contains("INDIA", StringComparison.OrdinalIgnoreCase) || value.Contains("هند", StringComparison.Ordinal))
+                return "IND";
+
+            if (compact is "IDN" or "INDONESIA" || value.Contains("INDONESIA", StringComparison.OrdinalIgnoreCase))
+                return "IDN";
+
+            if (compact is "PHL" or "PHILIPPINES" || value.Contains("PHILIPPINE", StringComparison.OrdinalIgnoreCase))
+                return "PHL";
+
+            if (compact is "NPL" or "NEPAL" || value.Contains("NEPAL", StringComparison.OrdinalIgnoreCase))
+                return "NPL";
+
+            if (compact is "LKA" or "SRILANKA" or "SRILANKAN" || value.Contains("SRI LANKA", StringComparison.OrdinalIgnoreCase))
+                return "LKA";
+
+            if (compact is "NGA" or "NIGERIA" || value.Contains("NIGERIA", StringComparison.OrdinalIgnoreCase))
+                return "NGA";
+
+            if (compact is "SEN" or "SENEGAL" || value.Contains("SENEGAL", StringComparison.OrdinalIgnoreCase))
+                return "SEN";
+
+            if (compact is "GMB" or "GAMBIA" or "GAMBIE" || value.Contains("GAMBI", StringComparison.OrdinalIgnoreCase))
+                return "GMB";
+
+            if (compact is "MDV" or "MALDIVES" || value.Contains("MALDIVE", StringComparison.OrdinalIgnoreCase))
+                return "MDV";
+
+            if (compact is "AFG" or "AFGHANISTAN" || value.Contains("AFGHAN", StringComparison.OrdinalIgnoreCase) || value.Contains("افغان", StringComparison.Ordinal))
+                return "AFG";
+
+            if (compact is "SDN" or "SUDAN" || value.Contains("SUDAN", StringComparison.OrdinalIgnoreCase) || value.Contains("سودان", StringComparison.Ordinal))
+                return "SDN";
+
+            if (compact is "IRN" or "IRAN" || value.Contains("IRAN", StringComparison.OrdinalIgnoreCase) || value.Contains("إيران", StringComparison.Ordinal))
+                return "IRN";
 
             if (compact.Length == 3 && compact.All(char.IsLetter))
                 return compact;
@@ -2038,6 +2263,22 @@ namespace RowadUmrahSystem.Web.Services
                 "PSE" => "فلسطينية",
                 "TUR" => "تركية",
                 "MLI" => "مالية",
+                "PAK" => "باكستانية",
+                "BGD" => "بنغلاديشية",
+                "IND" => "هندية",
+                "IDN" => "إندونيسية",
+                "PHL" => "فلبينية",
+                "NPL" => "نيبالية",
+                "LKA" => "سريلانكية",
+                "NGA" => "نيجيرية",
+                "SEN" => "سنغالية",
+                "GMB" => "غامبية",
+                "MDV" => "مالديفية",
+                "AFG" => "أفغانية",
+                "SDN" => "سودانية",
+                "IRN" => "إيرانية",
+                "SOM" => "صومالية",
+                "ETH" => "إثيوبية",
                 _ => value
             };
         }
@@ -2049,30 +2290,117 @@ namespace RowadUmrahSystem.Web.Services
 
             var knownParts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
+                // Arabic / Egyptian
                 ["AHMED"] = "أحمد",
+                ["AHMAD"] = "أحمد",
                 ["ALI"] = "علي",
                 ["ABDOUL"] = "عبدول",
-                ["ABDUL"] = "عبدول",
+                ["ABDUL"] = "عبد",
+                ["ABDEL"] = "عبد",
+                ["ABDULRAHMAN"] = "عبدالرحمن",
+                ["ABDELRAHMAN"] = "عبدالرحمن",
+                ["ABDELAZIZ"] = "عبدالعزيز",
                 ["AMR"] = "عمرو",
-                ["ARAMA"] = "اراما",
-                ["ARAMAX"] = "اراما",
                 ["AYMAN"] = "أيمن",
                 ["AZIZ"] = "عزيز",
+                ["ARAFAT"] = "عرفات",
                 ["ELHENNAWI"] = "الحنّاوي",
                 ["ELHENNAWY"] = "الحنّاوي",
                 ["FATMA"] = "فاطمة",
+                ["FATIMA"] = "فاطمة",
                 ["HASSAN"] = "حسن",
+                ["HASAN"] = "حسن",
                 ["HUSSEIN"] = "حسين",
+                ["HOSEIN"] = "حسين",
+                ["IBRAHIM"] = "إبراهيم",
+                ["ISMAIL"] = "إسماعيل",
+                ["KARIM"] = "كريم",
+                ["KHALED"] = "خالد",
+                ["KHALID"] = "خالد",
                 ["LAMIAA"] = "لمياء",
                 ["LAMIA"] = "لمياء",
                 ["MAHMOUD"] = "محمود",
+                ["MAHMOOD"] = "محمود",
+                ["MANSOUR"] = "منصور",
+                ["MARYAM"] = "مريم",
+                ["MARIAM"] = "مريم",
                 ["MOHAMED"] = "محمد",
                 ["MOHAMMAD"] = "محمد",
                 ["MUHAMMAD"] = "محمد",
+                ["MOHAMAD"] = "محمد",
+                ["NOUR"] = "نور",
+                ["OMAR"] = "عمر",
+                ["RACHID"] = "رشيد",
+                ["RASHID"] = "رشيد",
+                ["SALEH"] = "صالح",
+                ["SAMIR"] = "سامر",
+                ["SARA"] = "سارة",
+                ["SARAH"] = "سارة",
+                ["SAYED"] = "سيد",
+                ["TAMER"] = "تامر",
+                ["TAREK"] = "طارق",
+                ["TARIQ"] = "طارق",
+                ["WALID"] = "وليد",
                 ["YOUSSEF"] = "يوسف",
                 ["YOUSS"] = "يوسف",
                 ["YOUSEF"] = "يوسف",
-                ["YUSUF"] = "يوسف"
+                ["YUSUF"] = "يوسف",
+                ["ZAINAB"] = "زينب",
+                // Mali / West Africa
+                ["ARAMA"] = "اراما",
+                ["ARAMAX"] = "اراما",
+                ["COULIBALY"] = "كوليبالي",
+                ["DIALLO"] = "ديالو",
+                ["DICKO"] = "ديكو",
+                ["DEMBELE"] = "دمبيلي",
+                ["KEITA"] = "كيتا",
+                ["KOUYATE"] = "كوياتي",
+                ["MAIGA"] = "مايغا",
+                ["SANGARE"] = "سانغاري",
+                ["TOURE"] = "توري",
+                ["TRAORE"] = "تراوري",
+                // Pakistan / Bangladesh / South Asia
+                ["AKHTAR"] = "أخطر",
+                ["ALAM"] = "عالم",
+                ["AMEEN"] = "أمين",
+                ["AMIN"] = "أمين",
+                ["ANWAR"] = "أنور",
+                ["ASHRAF"] = "أشرف",
+                ["BAIG"] = "بيگ",
+                ["BEGUM"] = "بيگم",
+                ["BIBI"] = "بيبي",
+                ["CHAUDHRY"] = "تشودري",
+                ["CHOWDHURY"] = "تشودهوري",
+                ["HABIB"] = "حبيب",
+                ["HAFIZ"] = "حافظ",
+                ["HAIDER"] = "حيدر",
+                ["HAQUE"] = "حق",
+                ["HOSSAIN"] = "حسين",
+                ["HUSSAIN"] = "حسين",
+                ["IQBAL"] = "إقبال",
+                ["JAVED"] = "جاويد",
+                ["KAMAL"] = "كمال",
+                ["KHAN"] = "خان",
+                ["MALIK"] = "مالك",
+                ["MIRZA"] = "ميرزا",
+                ["MOLLA"] = "مولا",
+                ["MULLAH"] = "ملا",
+                ["NAEEM"] = "نعيم",
+                ["NOOR"] = "نور",
+                ["PERVEEN"] = "پرویں",
+                ["QURESHI"] = "قريشي",
+                ["RAHMAN"] = "رحمن",
+                ["RAZA"] = "رضا",
+                ["REHMAN"] = "رحمن",
+                ["RIAZ"] = "رياض",
+                ["SHAHID"] = "شاهد",
+                ["SHEIKH"] = "شيخ",
+                ["SIDDIQUI"] = "صديقي",
+                ["SULTANA"] = "سلطانة",
+                ["UDDIN"] = "الدين",
+                ["WAHEED"] = "وحيد",
+                ["YAQUB"] = "يعقوب",
+                ["ZAMAN"] = "زمان",
             };
 
             var parts = value
