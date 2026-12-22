@@ -15,8 +15,11 @@ public class RewardAccount
     /// <summary>Code de parrainage unique de cet utilisateur (format RWD-XXXX).</summary>
     public string ReferralCode { get; set; } = string.Empty;
 
-    /// <summary>UserId du parrain, ou null si l'utilisateur s'est inscrit sans code.</summary>
+    /// <summary>UserId du parrain (user→user), ou null si l'utilisateur s'est inscrit sans code.</summary>
     public string? ReferredByUserId { get; set; }
+
+    /// <summary>Id du MandoubProfile si l'utilisateur s'est inscrit via le QR/lien d'un mandoub.</summary>
+    public int? ReferredByMandoubId { get; set; }
 
     /// <summary>Solde de points actuel (somme des transactions non expirees).</summary>
     public int PointsBalance { get; set; }

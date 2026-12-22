@@ -96,6 +96,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddControllersWithViews();
 builder.Services.AddAntiforgery(options => options.HeaderName = "X-Ruwad-CSRF");
+builder.Services.AddScoped<RowadUmrahSystem.Web.Services.Mandoub.MandoubService>();
 builder.Services.Configure<VoiceAssistantOptions>(builder.Configuration.GetSection("OpenAI"));
 builder.Services.AddHttpClient<IVoiceAssistantService, VoiceAssistantService>(client =>
 {

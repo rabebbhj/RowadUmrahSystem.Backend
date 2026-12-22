@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using RowadUmrahSystem.Web.Models;
 using RowadUmrahSystem.Web.Models.Accounting;
+using RowadUmrahSystem.Web.Models.Mandoub;
 
 namespace RowadUmrahSystem.Web.Data
 {
@@ -38,6 +39,12 @@ namespace RowadUmrahSystem.Web.Data
         public DbSet<RewardAccount> RewardAccounts { get; set; }
         public DbSet<PointsTransaction> PointsTransactions { get; set; }
         public DbSet<WalletTransaction> WalletTransactions { get; set; }
+
+        // نظام المندوبين
+        public DbSet<MandoubProfile> MandoubProfiles { get; set; }
+        public DbSet<MandoubTransaction> MandoubTransactions { get; set; }
+        public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
+        public DbSet<MandoubMoetamer> MandoubMoetamers { get; set; }
 
         // Accounting
         public DbSet<Account> Accounts { get; set; }
@@ -121,6 +128,36 @@ namespace RowadUmrahSystem.Web.Data
                     .WithMany()
                     .HasForeignKey(x => x.TravelerId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // نظام المندوبين
+            builder.Entity<MandoubProfile>(mp =>
+            {
+                mp.HasIndex(x => x.UserId).IsUnique();
+                mp.HasIndex(x => x.ReferralCode).IsUnique();
+                mp.Property(x => x.BalanceKwd).HasPrecision(18, 3);
+                mp.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+                mp.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedByAdminId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<MandoubTransaction>(mt =>
+            {
+                mt.HasIndex(x => new { x.MandoubProfileId, x.CreatedAt });
+                mt.Property(x => x.Amount).HasPrecision(18, 3);
+                mt.Property(x => x.BalanceAfter).HasPrecision(18, 3);
+                mt.HasOne<MandoubProfile>().WithMany().HasForeignKey(x => x.MandoubProfileId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<WithdrawalRequest>(wr =>
+            {
+                wr.HasIndex(x => new { x.MandoubProfileId, x.Status });
+                wr.Property(x => x.AmountKwd).HasPrecision(18, 3);
+                wr.HasOne<MandoubProfile>().WithMany().HasForeignKey(x => x.MandoubProfileId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<MandoubMoetamer>(mm =>
+            {
+                mm.HasIndex(x => new { x.MandoubProfileId, x.UserId }).IsUnique();
+                mm.HasIndex(x => x.UserId).IsUnique();
+                mm.HasOne<MandoubProfile>().WithMany().HasForeignKey(x => x.MandoubProfileId).OnDelete(DeleteBehavior.Cascade);
+                mm.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             });
 
             // نقاط روّاد

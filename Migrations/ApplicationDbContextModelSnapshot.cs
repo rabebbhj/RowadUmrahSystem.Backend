@@ -1709,6 +1709,158 @@ namespace RowadUmrahSystem.Web.Migrations
                     b.ToTable("GroupKhatmaHizbs");
                 });
 
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubMoetamer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MandoubProfileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.HasIndex("MandoubProfileId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("MandoubMoetamers");
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubProfile", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("BalanceKwd")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedByAdminId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReferralCode")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByAdminId");
+
+                    b.HasIndex("ReferralCode")
+                        .IsUnique();
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("MandoubProfiles");
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MandoubProfileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RelatedUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MandoubProfileId", "CreatedAt");
+
+                    b.ToTable("MandoubTransactions");
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.WithdrawalRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AdminNote")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AmountKwd")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MandoubProfileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PaymentDetails")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProcessedByAdminId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MandoubProfileId", "Status");
+
+                    b.ToTable("WithdrawalRequests");
+                });
+
             modelBuilder.Entity("RowadUmrahSystem.Web.Models.Notification", b =>
                 {
                     b.Property<int>("Id")
@@ -1820,6 +1972,9 @@ namespace RowadUmrahSystem.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("ReferralCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ReferredByMandoubId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ReferredByUserId")
@@ -2761,6 +2916,54 @@ namespace RowadUmrahSystem.Web.Migrations
                         .IsRequired();
 
                     b.Navigation("GroupKhatma");
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubMoetamer", b =>
+                {
+                    b.HasOne("RowadUmrahSystem.Web.Models.Mandoub.MandoubProfile", null)
+                        .WithMany()
+                        .HasForeignKey("MandoubProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("RowadUmrahSystem.Web.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubProfile", b =>
+                {
+                    b.HasOne("RowadUmrahSystem.Web.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RowadUmrahSystem.Web.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.MandoubTransaction", b =>
+                {
+                    b.HasOne("RowadUmrahSystem.Web.Models.Mandoub.MandoubProfile", null)
+                        .WithMany()
+                        .HasForeignKey("MandoubProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RowadUmrahSystem.Web.Models.Mandoub.WithdrawalRequest", b =>
+                {
+                    b.HasOne("RowadUmrahSystem.Web.Models.Mandoub.MandoubProfile", null)
+                        .WithMany()
+                        .HasForeignKey("MandoubProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RowadUmrahSystem.Web.Models.PointsTransaction", b =>
