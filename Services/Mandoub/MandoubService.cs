@@ -89,10 +89,38 @@ public class MandoubService
         _context.MandoubProfiles.Add(profile);
         await _context.SaveChangesAsync();
 
-        // Bonus inscription
+        // Bonus inscription mandoub (commission balance)
         if (_config.RegistrationBonusKwd > 0)
             await CreditAsync(profile, _config.RegistrationBonusKwd, MandoubTransactionType.RegistrationBonus,
-                "Ù…ÙƒØ§ÙØ£Ø© ÙØªØ­ Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨");
+                "مكافأة فتح حساب المندوب");
+
+        // Also credit the user wallet (RewardAccount) with the same bonus
+        if (_config.RegistrationBonusKwd > 0)
+        {
+            var rewardAccount = await _context.RewardAccounts.FirstOrDefaultAsync(r => r.UserId == user.Id);
+            if (rewardAccount == null)
+            {
+                rewardAccount = new RewardAccount
+                {
+                    UserId = user.Id,
+                    ReferralCode = await GenerateUniqueUserCodeAsync(),
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                };
+                _context.RewardAccounts.Add(rewardAccount);
+            }
+            rewardAccount.WalletBalance += _config.RegistrationBonusKwd;
+            rewardAccount.UpdatedAt = DateTime.UtcNow;
+            _context.WalletTransactions.Add(new WalletTransaction
+            {
+                UserId = user.Id,
+                Amount = _config.RegistrationBonusKwd,
+                BalanceAfter = rewardAccount.WalletBalance,
+                Type = "mandoub_welcome",
+                Description = "مكافأة فتح حساب المندوب",
+            });
+            await _context.SaveChangesAsync();
+        }
 
         return (true, string.Empty, profile, tempPassword);
     }
@@ -415,4 +443,5 @@ public class MandoubService
         throw new InvalidOperationException("Impossible de gÃ©nÃ©rer un code unique pour l'utilisateur.");
     }
 }
+
 
