@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using RowadUmrahSystem.Web.Data;
@@ -9,9 +9,9 @@ using RowadUmrahSystem.Web.Services.Rewards;
 namespace RowadUmrahSystem.Web.Services.Mandoub;
 
 /// <summary>
-/// Logique métier du système mandoub : création, gains KD, mo3tamirin, retraits.
-/// CE SERVICE NE TOUCHE PAS À L'AFFICHAGE. Toute règle de calcul et tout débit/crédit
-/// passe par ici, pour qu'ils restent testables et cohérents.
+/// Logique mÃ©tier du systÃ¨me mandoub : crÃ©ation, gains KD, mo3tamirin, retraits.
+/// CE SERVICE NE TOUCHE PAS Ã€ L'AFFICHAGE. Toute rÃ¨gle de calcul et tout dÃ©bit/crÃ©dit
+/// passe par ici, pour qu'ils restent testables et cohÃ©rents.
 /// </summary>
 public class MandoubService
 {
@@ -31,12 +31,12 @@ public class MandoubService
         _userManager = userManager;
     }
 
-    // ── Vérification admin ───────────────────────────────────────────────────────
+    // â”€â”€ VÃ©rification admin â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public static bool IsAdmin(ApplicationUser user) =>
         string.Equals(user.Email, MainAdminEmail, StringComparison.OrdinalIgnoreCase);
 
-    // ── Création mandoub par l'admin ─────────────────────────────────────────────
+    // â”€â”€ CrÃ©ation mandoub par l'admin â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error, MandoubProfile? Profile, string TempPassword)> CreateMandoubAsync(
         string adminUserId,
@@ -50,10 +50,10 @@ public class MandoubService
         phone = phone.Trim();
 
         if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(phone))
-            return (false, "الاسم والبريد والهاتف مطلوبون.", null, string.Empty);
+            return (false, "Ø§Ù„Ø§Ø³Ù… ÙˆØ§Ù„Ø¨Ø±ÙŠØ¯ ÙˆØ§Ù„Ù‡Ø§ØªÙ Ù…Ø·Ù„ÙˆØ¨ÙˆÙ†.", null, string.Empty);
 
         if (await _userManager.FindByEmailAsync(email) != null)
-            return (false, "يوجد حساب بهذا البريد الإلكتروني بالفعل.", null, string.Empty);
+            return (false, "ÙŠÙˆØ¬Ø¯ Ø­Ø³Ø§Ø¨ Ø¨Ù‡Ø°Ø§ Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ Ø¨Ø§Ù„ÙØ¹Ù„.", null, string.Empty);
 
         // Create Identity user
         var tempPassword = GenerateTempPassword();
@@ -92,12 +92,12 @@ public class MandoubService
         // Bonus inscription
         if (_config.RegistrationBonusKwd > 0)
             await CreditAsync(profile, _config.RegistrationBonusKwd, MandoubTransactionType.RegistrationBonus,
-                "مكافأة فتح حساب المندوب");
+                "Ù…ÙƒØ§ÙØ£Ø© ÙØªØ­ Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨");
 
         return (true, string.Empty, profile, tempPassword);
     }
 
-    // ── Mandoub ajoute un mo3tamer ───────────────────────────────────────────────
+    // â”€â”€ Mandoub ajoute un mo3tamer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error, string UserId, string TempPassword)> AddMoetamerAsync(
         int mandoubProfileId,
@@ -108,7 +108,7 @@ public class MandoubService
     {
         var profile = await _context.MandoubProfiles.FindAsync(mandoubProfileId);
         if (profile == null || profile.Status != MandoubStatus.Active)
-            return (false, "حساب المندوب غير موجود أو موقوف.", string.Empty, string.Empty);
+            return (false, "Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯ Ø£Ùˆ Ù…ÙˆÙ‚ÙˆÙ.", string.Empty, string.Empty);
 
         fullName = fullName.Trim();
         phone = phone.Trim();
@@ -120,7 +120,7 @@ public class MandoubService
 
         if (!userEmail.EndsWith("@rowad.internal") &&
             await _userManager.FindByEmailAsync(userEmail) != null)
-            return (false, "يوجد حساب بهذا البريد الإلكتروني بالفعل.", string.Empty, string.Empty);
+            return (false, "ÙŠÙˆØ¬Ø¯ Ø­Ø³Ø§Ø¨ Ø¨Ù‡Ø°Ø§ Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ Ø¨Ø§Ù„ÙØ¹Ù„.", string.Empty, string.Empty);
 
         var tempPassword = GenerateTempPassword();
         var moetamer = new ApplicationUser
@@ -140,7 +140,7 @@ public class MandoubService
 
         await _userManager.AddToRoleAsync(moetamer, "Traveler");
 
-        // Link mo3tamer → mandoub
+        // Link mo3tamer â†’ mandoub
         _context.MandoubMoetamers.Add(new MandoubMoetamer
         {
             MandoubProfileId = mandoubProfileId,
@@ -152,12 +152,12 @@ public class MandoubService
         // Credit mandoub
         if (_config.MoetamerAddedBonusKwd > 0)
             await CreditAsync(profile, _config.MoetamerAddedBonusKwd, MandoubTransactionType.MoetamerAdded,
-                $"إضافة معتمر: {fullName}", relatedUserId: moetamer.Id);
+                $"Ø¥Ø¶Ø§ÙØ© Ù…Ø¹ØªÙ…Ø±: {fullName}", relatedUserId: moetamer.Id);
 
         return (true, string.Empty, moetamer.Id, tempPassword);
     }
 
-    // ── User s'inscrit via QR/lien mandoub ──────────────────────────────────────
+    // â”€â”€ User s'inscrit via QR/lien mandoub â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error)> HandleMandoubReferralAsync(
         string mandoubCode,
@@ -167,12 +167,12 @@ public class MandoubService
         var profile = await _context.MandoubProfiles
             .FirstOrDefaultAsync(m => m.ReferralCode == mandoubCode && m.Status == MandoubStatus.Active);
         if (profile == null)
-            return (false, "كود المندوب غير صحيح أو غير نشط.");
+            return (false, "ÙƒÙˆØ¯ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± ØµØ­ÙŠØ­ Ø£Ùˆ ØºÙŠØ± Ù†Ø´Ø·.");
 
         // Load or create reward account for the user
         var account = await _context.RewardAccounts.FirstOrDefaultAsync(r => r.UserId == newUserId);
         if (account != null && account.ReferredByMandoubId != null)
-            return (false, "تم استخدام كود مندوب مسبقاً.");
+            return (false, "ØªÙ… Ø§Ø³ØªØ®Ø¯Ø§Ù… ÙƒÙˆØ¯ Ù…Ù†Ø¯ÙˆØ¨ Ù…Ø³Ø¨Ù‚Ø§Ù‹.");
 
         if (account == null)
         {
@@ -203,7 +203,7 @@ public class MandoubService
                 Amount = bonusPoints,
                 BalanceAfter = account.PointsBalance,
                 Type = "mandoub_referral",
-                Description = "نقاط ترحيب - تسجيل عبر رمز المندوب",
+                Description = "Ù†Ù‚Ø§Ø· ØªØ±Ø­ÙŠØ¨ - ØªØ³Ø¬ÙŠÙ„ Ø¹Ø¨Ø± Ø±Ù…Ø² Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨",
                 ExpiresAt = DateTime.UtcNow.AddMonths(_rewardConfig.PointsExpiryMonths),
                 Status = PointsStatuses.Confirmed
             });
@@ -214,12 +214,12 @@ public class MandoubService
         // Credit mandoub (3 KD)
         if (_config.UserReferralBonusKwd > 0)
             await CreditAsync(profile, _config.UserReferralBonusKwd, MandoubTransactionType.UserReferral,
-                "تسجيل مستخدم جديد عبر رمزك", relatedUserId: newUserId);
+                "ØªØ³Ø¬ÙŠÙ„ Ù…Ø³ØªØ®Ø¯Ù… Ø¬Ø¯ÙŠØ¯ Ø¹Ø¨Ø± Ø±Ù…Ø²Ùƒ", relatedUserId: newUserId);
 
         return (true, string.Empty);
     }
 
-    // ── Retrait : mandoub soumet, admin approuve/refuse ──────────────────────────
+    // â”€â”€ Retrait : mandoub soumet, admin approuve/refuse â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error)> SubmitWithdrawalAsync(
         int mandoubProfileId,
@@ -229,18 +229,18 @@ public class MandoubService
     {
         var profile = await _context.MandoubProfiles.FindAsync(mandoubProfileId);
         if (profile == null || profile.Status != MandoubStatus.Active)
-            return (false, "حساب المندوب غير موجود أو موقوف.");
+            return (false, "Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯ Ø£Ùˆ Ù…ÙˆÙ‚ÙˆÙ.");
 
         if (amountKwd < _config.MinWithdrawalKwd)
-            return (false, $"الحد الأدنى للسحب هو {_config.MinWithdrawalKwd} د.ك.");
+            return (false, $"Ø§Ù„Ø­Ø¯ Ø§Ù„Ø£Ø¯Ù†Ù‰ Ù„Ù„Ø³Ø­Ø¨ Ù‡Ùˆ {_config.MinWithdrawalKwd} Ø¯.Ùƒ.");
 
         if (profile.BalanceKwd < amountKwd)
-            return (false, "الرصيد غير كافٍ.");
+            return (false, "Ø§Ù„Ø±ØµÙŠØ¯ ØºÙŠØ± ÙƒØ§ÙÙ.");
 
         var hasPending = await _context.WithdrawalRequests
             .AnyAsync(w => w.MandoubProfileId == mandoubProfileId && w.Status == WithdrawalStatus.Pending);
         if (hasPending)
-            return (false, "يوجد طلب سحب قيد المراجعة بالفعل.");
+            return (false, "ÙŠÙˆØ¬Ø¯ Ø·Ù„Ø¨ Ø³Ø­Ø¨ Ù‚ÙŠØ¯ Ø§Ù„Ù…Ø±Ø§Ø¬Ø¹Ø© Ø¨Ø§Ù„ÙØ¹Ù„.");
 
         _context.WithdrawalRequests.Add(new WithdrawalRequest
         {
@@ -260,14 +260,14 @@ public class MandoubService
     {
         var withdrawal = await _context.WithdrawalRequests.FindAsync(withdrawalId);
         if (withdrawal == null || withdrawal.Status != WithdrawalStatus.Pending)
-            return (false, "الطلب غير موجود أو لم يعد في انتظار المراجعة.");
+            return (false, "Ø§Ù„Ø·Ù„Ø¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯ Ø£Ùˆ Ù„Ù… ÙŠØ¹Ø¯ ÙÙŠ Ø§Ù†ØªØ¸Ø§Ø± Ø§Ù„Ù…Ø±Ø§Ø¬Ø¹Ø©.");
 
         var profile = await _context.MandoubProfiles.FindAsync(withdrawal.MandoubProfileId);
         if (profile == null)
-            return (false, "حساب المندوب غير موجود.");
+            return (false, "Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯.");
 
         if (profile.BalanceKwd < withdrawal.AmountKwd)
-            return (false, "رصيد المندوب غير كافٍ لإتمام السحب.");
+            return (false, "Ø±ØµÙŠØ¯ Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± ÙƒØ§ÙÙ Ù„Ø¥ØªÙ…Ø§Ù… Ø§Ù„Ø³Ø­Ø¨.");
 
         withdrawal.Status = WithdrawalStatus.Approved;
         withdrawal.ProcessedByAdminId = adminUserId;
@@ -275,7 +275,7 @@ public class MandoubService
         await _context.SaveChangesAsync();
 
         await DebitAsync(profile, withdrawal.AmountKwd, MandoubTransactionType.WithdrawalDebit,
-            $"سحب {withdrawal.AmountKwd} د.ك - معتمد من الإدارة");
+            $"Ø³Ø­Ø¨ {withdrawal.AmountKwd} Ø¯.Ùƒ - Ù…Ø¹ØªÙ…Ø¯ Ù…Ù† Ø§Ù„Ø¥Ø¯Ø§Ø±Ø©");
 
         return (true, string.Empty);
     }
@@ -284,7 +284,7 @@ public class MandoubService
     {
         var withdrawal = await _context.WithdrawalRequests.FindAsync(withdrawalId);
         if (withdrawal == null || withdrawal.Status != WithdrawalStatus.Pending)
-            return (false, "الطلب غير موجود أو لم يعد في انتظار المراجعة.");
+            return (false, "Ø§Ù„Ø·Ù„Ø¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯ Ø£Ùˆ Ù„Ù… ÙŠØ¹Ø¯ ÙÙŠ Ø§Ù†ØªØ¸Ø§Ø± Ø§Ù„Ù…Ø±Ø§Ø¬Ø¹Ø©.");
 
         withdrawal.Status = WithdrawalStatus.Rejected;
         withdrawal.ProcessedByAdminId = adminUserId;
@@ -295,12 +295,12 @@ public class MandoubService
         return (true, string.Empty);
     }
 
-    // ── Suspension / activation ───────────────────────────────────────────────────
+    // â”€â”€ Suspension / activation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error)> SuspendAsync(int mandoubProfileId)
     {
         var profile = await _context.MandoubProfiles.FindAsync(mandoubProfileId);
-        if (profile == null) return (false, "المندوب غير موجود.");
+        if (profile == null) return (false, "Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯.");
         profile.Status = MandoubStatus.Suspended;
         profile.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
@@ -310,14 +310,14 @@ public class MandoubService
     public async Task<(bool Success, string Error)> ActivateAsync(int mandoubProfileId)
     {
         var profile = await _context.MandoubProfiles.FindAsync(mandoubProfileId);
-        if (profile == null) return (false, "المندوب غير موجود.");
+        if (profile == null) return (false, "Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯.");
         profile.Status = MandoubStatus.Active;
         profile.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
         return (true, string.Empty);
     }
 
-    // ── Ajustement manuel par l'admin ─────────────────────────────────────────────
+    // â”€â”€ Ajustement manuel par l'admin â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     public async Task<(bool Success, string Error)> AdjustBalanceAsync(
         int mandoubProfileId,
@@ -326,22 +326,22 @@ public class MandoubService
         string adminUserId)
     {
         var profile = await _context.MandoubProfiles.FindAsync(mandoubProfileId);
-        if (profile == null) return (false, "المندوب غير موجود.");
-        if (string.IsNullOrWhiteSpace(reason)) return (false, "السبب مطلوب.");
+        if (profile == null) return (false, "Ø§Ù„Ù…Ù†Ø¯ÙˆØ¨ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯.");
+        if (string.IsNullOrWhiteSpace(reason)) return (false, "Ø§Ù„Ø³Ø¨Ø¨ Ù…Ø·Ù„ÙˆØ¨.");
 
         if (amount > 0)
-            await CreditAsync(profile, amount, MandoubTransactionType.AdminAdjustment, $"تعديل إداري: {reason.Trim()}");
+            await CreditAsync(profile, amount, MandoubTransactionType.AdminAdjustment, $"ØªØ¹Ø¯ÙŠÙ„ Ø¥Ø¯Ø§Ø±ÙŠ: {reason.Trim()}");
         else if (amount < 0)
         {
             if (profile.BalanceKwd + amount < 0)
-                return (false, "الرصيد غير كافٍ لهذا الخصم.");
-            await DebitAsync(profile, Math.Abs(amount), MandoubTransactionType.AdminAdjustment, $"تعديل إداري: {reason.Trim()}");
+                return (false, "Ø§Ù„Ø±ØµÙŠØ¯ ØºÙŠØ± ÙƒØ§ÙÙ Ù„Ù‡Ø°Ø§ Ø§Ù„Ø®ØµÙ….");
+            await DebitAsync(profile, Math.Abs(amount), MandoubTransactionType.AdminAdjustment, $"ØªØ¹Ø¯ÙŠÙ„ Ø¥Ø¯Ø§Ø±ÙŠ: {reason.Trim()}");
         }
 
         return (true, string.Empty);
     }
 
-    // ── Helpers internes ─────────────────────────────────────────────────────────
+    // â”€â”€ Helpers internes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private async Task CreditAsync(MandoubProfile profile, decimal amount,
         MandoubTransactionType type, string description, string? relatedUserId = null)
@@ -385,7 +385,9 @@ public class MandoubService
     private static string GenerateTempPassword()
     {
         var bytes = RandomNumberGenerator.GetBytes(12);
-        return "Rwd@" + Convert.ToBase64String(bytes)[..8];
+        var digit = RandomNumberGenerator.GetInt32(0, 10).ToString();
+        var base64Part = Convert.ToBase64String(bytes)[..7];
+        return "Rwd@" + digit + base64Part;
     }
 
     private async Task<string> GenerateUniqueMandoubCodeAsync()
@@ -399,7 +401,7 @@ public class MandoubService
             if (!await _context.MandoubProfiles.AnyAsync(m => m.ReferralCode == code))
                 return code;
         }
-        throw new InvalidOperationException("Impossible de générer un code unique pour le mandoub.");
+        throw new InvalidOperationException("Impossible de gÃ©nÃ©rer un code unique pour le mandoub.");
     }
 
     private async Task<string> GenerateUniqueUserCodeAsync()
@@ -410,6 +412,7 @@ public class MandoubService
             if (!await _context.RewardAccounts.AnyAsync(r => r.ReferralCode == code))
                 return code;
         }
-        throw new InvalidOperationException("Impossible de générer un code unique pour l'utilisateur.");
+        throw new InvalidOperationException("Impossible de gÃ©nÃ©rer un code unique pour l'utilisateur.");
     }
 }
+
