@@ -6,6 +6,7 @@ using RowadUmrahSystem.Web.Data;
 using RowadUmrahSystem.Web.Models;
 using RowadUmrahSystem.Web.Models.Mandoub;
 using RowadUmrahSystem.Web.Services.Mandoub;
+using RowadUmrahSystem.Web.Services;
 using RowadUmrahSystem.Web.ViewModels.Api;
 
 namespace RowadUmrahSystem.Web.Controllers.Api;
@@ -22,15 +23,18 @@ public class MandoubAdminApiController : ControllerBase
     private readonly ApplicationDbContext _context;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly MandoubService _mandoubService;
+    private readonly IAuthEmailSender _emailSender;
 
     public MandoubAdminApiController(
         ApplicationDbContext context,
         UserManager<ApplicationUser> userManager,
-        MandoubService mandoubService)
+        MandoubService mandoubService,
+        IAuthEmailSender emailSender)
     {
         _context = context;
         _userManager = userManager;
         _mandoubService = mandoubService;
+        _emailSender = emailSender;
     }
 
     // ── Vérification admin ───────────────────────────────────────────────────────
@@ -357,6 +361,49 @@ public class MandoubAdminApiController : ControllerBase
 
         var (success, error) = await _mandoubService.ApproveWithdrawalAsync(id, admin.Id);
         return success ? Ok(new { message = "تمت الموافقة على طلب السحب." }) : BadRequest(new { error });
+    }
+
+    // ── POST /api/admin/mandoubin/{id}/send-credentials ─────────────────────────
+
+    [HttpPost("{id:int}/send-credentials")]
+    public async Task<IActionResult> SendCredentials(int id, [FromBody] SendCredentialsRequest request)
+    {
+        var admin = await GetAdminOrNullAsync();
+        if (admin == null) return Forbid();
+
+        var profile = await _context.MandoubProfiles.FindAsync(id);
+        if (profile == null) return NotFound();
+
+        var html = $"""
+            <div style="font-family:Arial,sans-serif;direction:rtl;text-align:right;color:#111;max-width:520px;margin:0 auto">
+              <div style="background:#7c4b1e;padding:24px 32px;border-radius:12px 12px 0 0;text-align:center">
+                <h1 style="color:#f0d47a;margin:0;font-size:22px">رواد العمرة</h1>
+                <p style="color:#e8c97a;margin:6px 0 0;font-size:14px">نظام إدارة المندوبين</p>
+              </div>
+              <div style="background:#fdfcf9;border:1px solid #e5d9c7;border-top:none;padding:28px 32px;border-radius:0 0 12px 12px">
+                <h2 style="color:#4c3319;margin:0 0 8px">مرحباً بك في فريق رواد العمرة</h2>
+                <p style="color:#666;margin:0 0 24px">تم إنشاء حسابك كمندوب. يمكنك تسجيل الدخول باستخدام البيانات التالية:</p>
+                <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:16px 20px;margin-bottom:20px">
+                  <div style="margin-bottom:12px">
+                    <div style="font-size:11px;color:#666;font-weight:700;margin-bottom:3px">البريد الإلكتروني</div>
+                    <code style="font-size:14px;color:#1a1a1a;direction:ltr;display:inline-block">{request.Email}</code>
+                  </div>
+                  <div style="margin-bottom:12px">
+                    <div style="font-size:11px;color:#666;font-weight:700;margin-bottom:3px">رمز الإحالة الخاص بك</div>
+                    <code style="font-size:22px;font-weight:900;color:#4c3319;letter-spacing:4px;background:#fff;padding:4px 12px;border-radius:7px;border:1px solid #e5d9c7">{profile.ReferralCode}</code>
+                  </div>
+                  <div>
+                    <div style="font-size:11px;color:#666;font-weight:700;margin-bottom:3px">كلمة المرور المؤقتة</div>
+                    <code style="font-size:14px;font-weight:700;color:#7c4b1e;background:#fff;padding:4px 12px;border-radius:7px;border:1px solid #e5d9c7;direction:ltr;display:inline-block">{request.TempPassword}</code>
+                  </div>
+                </div>
+                <p style="color:#888;font-size:12px;margin:0">يُرجى تغيير كلمة المرور فور تسجيل دخولك الأول.</p>
+              </div>
+            </div>
+            """;
+
+        await _emailSender.SendHtmlAsync(request.Email, "بيانات حساب المندوب - رواد العمرة", html);
+        return Ok(new { message = "تم إرسال بيانات الحساب بنجاح." });
     }
 
     // ── POST /api/admin/mandoubin/withdrawals/{id}/reject ─────────────────────────

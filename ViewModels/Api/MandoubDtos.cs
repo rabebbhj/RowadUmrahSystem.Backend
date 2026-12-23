@@ -77,6 +77,12 @@ public record WithdrawalListItemDto(
 
 public record RejectWithdrawalRequest(string AdminNote);
 
+// -- Admin -> Envoyer identifiants par email
+public record SendCredentialsRequest(
+    string Email,
+    string ReferralCode,
+    string TempPassword);
+
 // ── Mandoub (mobile) → Profil ─────────────────────────────────────────────────
 
 public record MandoubMeDto(
