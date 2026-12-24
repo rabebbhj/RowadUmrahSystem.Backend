@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using RowadUmrahSystem.Web.Data;
 using RowadUmrahSystem.Web.ViewModels.Api;
@@ -20,17 +20,20 @@ namespace RowadUmrahSystem.Web.Controllers.Api
         private readonly IWebHostEnvironment _environment;
         private readonly PassportOcrService _passportOcrService;
         private readonly PermissionService _permissionService;
+        private readonly ILogger<TravelersApiController> _logger;
 
         public TravelersApiController(
             ApplicationDbContext context,
             IWebHostEnvironment environment,
             PassportOcrService passportOcrService,
-            PermissionService permissionService)
+            PermissionService permissionService,
+            ILogger<TravelersApiController> logger)
         {
             _context = context;
             _environment = environment;
             _passportOcrService = passportOcrService;
             _permissionService = permissionService;
+            _logger = logger;
         }
 
         public sealed record PassportOcrResponseDto(
@@ -55,7 +58,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             DateTime? ResidenceExpiryDate,
             DateTime? PassportExpiryDate,
             string Mode,
-            string Message);
+            string Message,
+            IReadOnlyList<string> UncertainFields);
 
         public sealed record CivilIdOcrResponseDto(
             string CivilId,
@@ -80,7 +84,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             DateTime? ResidenceExpiryDate,
             DateTime? PassportExpiryDate,
             string Mode,
-            string Message);
+            string Message,
+            IReadOnlyList<string> UncertainFields);
 
         [HttpGet]
         public async Task<ActionResult<IReadOnlyList<TravelerListItemDto>>> GetAll(
@@ -209,6 +214,14 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 return BadRequest("الرجاء رفع صورة الجواز أو توفير مسارها.");
             }
 
+            // Same checks as the reading endpoints: this public form must not accept any type of file.
+            foreach (var file in new[] { passportImage, civilIdImage, visaImage })
+            {
+                if (file == null) continue;
+                var validation = _passportOcrService.ValidateImage(file);
+                if (!validation.IsValid) return BadRequest(validation.Message);
+            }
+
             if (request.HasVisa && visaImage == null)
             {
                 return BadRequest("الرجاء رفع صورة التأشيرة.");
@@ -296,22 +309,19 @@ namespace RowadUmrahSystem.Web.Controllers.Api
 
             try
             {
-                var savedPath = await SavePassportImageAsync(passportImage, null);
-                if (string.IsNullOrWhiteSpace(savedPath))
+                var result = await WithTemporaryCopyAsync(passportImage, path => _passportOcrService.ReadPassportFileAsync(path));
+                if (string.IsNullOrEmpty(result.PassportNumber) && !result.DateOfBirth.HasValue)
                 {
-                    return StatusCode(StatusCodes.Status500InternalServerError, "فشل حفظ صورة الجواز.");
+                    return Ok(CreateManualPassportResponse("لم نتمكن من قراءة الجواز. صوّر الصفحة كاملة بإضاءة جيدة، بحيث يظهر سطرا الرموز في الأسفل، أو أدخل البيانات يدويا."));
                 }
 
-                var result = await _passportOcrService.ReadPassportAsync(savedPath);
-                return Ok(MapPassportOcrResponse(result, "ready", "تم استخراج بيانات الجواز بنجاح."));
+                return Ok(MapPassportOcrResponse(result, "ready", BuildOcrMessage("تم استخراج بيانات الجواز.", result.UncertainFields)));
             }
-            catch (InvalidOperationException ex)
+            catch (Exception exception)
             {
-                return Ok(CreateManualPassportResponse($"تعذرت قراءة الجواز محليا. {ex.Message}"));
-            }
-            catch
-            {
-                return Ok(CreateManualPassportResponse("تعذرت قراءة الجواز حاليا. تم حفظ صورة الجواز، الرجاء إدخال البيانات يدويا."));
+                // The technical cause goes to the log, not to the traveler.
+                _logger.LogError(exception, "Passport reading failed.");
+                return Ok(CreateManualPassportResponse("تعذرت قراءة الجواز حاليا. الرجاء إدخال البيانات يدويا."));
             }
         }
 
@@ -334,21 +344,17 @@ namespace RowadUmrahSystem.Web.Controllers.Api
 
             try
             {
-                var savedPath = await SavePassportImageAsync(civilIdImage, null);
-                if (string.IsNullOrWhiteSpace(savedPath))
+                var result = await WithTemporaryCopyAsync(civilIdImage, path => _passportOcrService.ReadCivilIdFileAsync(path));
+                if (string.IsNullOrEmpty(result.CivilId) && !result.DateOfBirth.HasValue)
                 {
-                    return StatusCode(StatusCodes.Status500InternalServerError, "فشل حفظ صورة البطاقة المدنية.");
+                    return Ok(CreateManualCivilIdResponse("لم نتمكن من قراءة البطاقة المدنية. صوّرها بإضاءة جيدة أو أدخل البيانات يدويا."));
                 }
 
-                var result = await _passportOcrService.ReadCivilIdAsync(savedPath);
-                return Ok(MapCivilIdOcrResponse(result, "ready", "تم استخراج بيانات البطاقة المدنية بنجاح."));
+                return Ok(MapCivilIdOcrResponse(result, "ready", BuildOcrMessage("تم استخراج بيانات البطاقة المدنية.", result.UncertainFields)));
             }
-            catch (InvalidOperationException ex)
+            catch (Exception exception)
             {
-                return Ok(CreateManualCivilIdResponse($"تعذرت قراءة البطاقة المدنية محليا. {ex.Message}"));
-            }
-            catch
-            {
+                _logger.LogError(exception, "Civil ID reading failed.");
                 return Ok(CreateManualCivilIdResponse("تعذرت قراءة البطاقة المدنية حاليا. الرجاء إدخال البيانات يدويا."));
             }
         }
@@ -366,15 +372,14 @@ namespace RowadUmrahSystem.Web.Controllers.Api
 
             try
             {
-                var savedPath = await SavePassportImageAsync(visaImage, null);
-                if (string.IsNullOrWhiteSpace(savedPath)) return StatusCode(StatusCodes.Status500InternalServerError, "فشل حفظ صورة التأشيرة.");
-                var result = await _passportOcrService.ReadVisaAsync(savedPath);
+                var result = await WithTemporaryCopyAsync(visaImage, path => _passportOcrService.ReadVisaFileAsync(path));
                 var complete = !string.IsNullOrEmpty(result.VisaNumber) && result.ValidUntil.HasValue;
                 return Ok(new VisaOcrResponseDto(result.VisaNumber, result.PassportNumber, result.ValidFrom?.ToString("yyyy-MM-dd"), result.ValidUntil?.ToString("yyyy-MM-dd"),
                     complete ? "ready" : "manual", complete ? "تم استخراج بيانات التأشيرة." : "أكمل بيانات التأشيرة يدوياً."));
             }
-            catch
+            catch (Exception exception)
             {
+                _logger.LogError(exception, "Visa reading failed.");
                 return Ok(new VisaOcrResponseDto("", "", null, null, "manual", "تعذرت قراءة التأشيرة حالياً. الرجاء إدخال البيانات يدوياً."));
             }
         }
@@ -619,6 +624,49 @@ namespace RowadUmrahSystem.Web.Controllers.Api
             return string.Equals(phoneNumber?.Trim(), MaskedPhoneNumber, StringComparison.Ordinal);
         }
 
+        /// <summary>
+        /// Reads a document from a temporary file, deleted right after: reading must not leave a copy of
+        /// an identity document in the public "uploads" folder. The booking itself saves the picture.
+        /// </summary>
+        private static async Task<T> WithTemporaryCopyAsync<T>(IFormFile file, Func<string, Task<T>> read)
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"rowad-doc-{Guid.NewGuid():N}{Path.GetExtension(file.FileName).ToLowerInvariant()}");
+            try
+            {
+                await using (var stream = new FileStream(path, FileMode.CreateNew))
+                {
+                    await file.CopyToAsync(stream);
+                }
+
+                return await read(path);
+            }
+            finally
+            {
+                if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+            }
+        }
+
+        private static readonly Dictionary<string, string> OcrFieldLabels = new()
+        {
+            ["passportNumber"] = "رقم الجواز",
+            ["fullName"] = "الاسم",
+            ["arabicName"] = "الاسم بالعربية",
+            ["nationality"] = "الجنسية",
+            ["gender"] = "الجنس",
+            ["dateOfBirth"] = "تاريخ الميلاد",
+            ["passportExpiryDate"] = "تاريخ انتهاء الجواز",
+            ["civilId"] = "الرقم المدني",
+            ["residenceExpiryDate"] = "تاريخ انتهاء البطاقة",
+            ["profession"] = "المهنة",
+            ["birthCity"] = "مدينة الميلاد"
+        };
+
+        private static string BuildOcrMessage(string message, IReadOnlyCollection<string> uncertainFields)
+        {
+            var labels = uncertainFields.Where(OcrFieldLabels.ContainsKey).Select(field => OcrFieldLabels[field]).ToList();
+            return labels.Count == 0 ? message : $"{message} الرجاء التحقق من: {string.Join("، ", labels)}.";
+        }
+
         private async Task<string?> SavePassportImageAsync(IFormFile? passportImage, string? existingPath)
         {
             if (passportImage == null || passportImage.Length == 0)
@@ -843,7 +891,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 result.ResidenceExpiryDate,
                 result.PassportExpiryDate,
                 mode,
-                message);
+                message,
+                result.UncertainFields);
         }
 
         private static PassportOcrResponseDto CreateManualPassportResponse(string message)
@@ -870,7 +919,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 null,
                 null,
                 "demo",
-                message);
+                message,
+                Array.Empty<string>());
         }
 
         private static CivilIdOcrResponseDto MapCivilIdOcrResponse(CivilIdOcrResult result, string mode, string message)
@@ -898,7 +948,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 result.ResidenceExpiryDate,
                 result.PassportExpiryDate,
                 mode,
-                message);
+                message,
+                result.UncertainFields);
         }
 
         private static CivilIdOcrResponseDto CreateManualCivilIdResponse(string message)
@@ -926,7 +977,8 @@ namespace RowadUmrahSystem.Web.Controllers.Api
                 null,
                 null,
                 "demo",
-                message);
+                message,
+                Array.Empty<string>());
         }
     }
 }
