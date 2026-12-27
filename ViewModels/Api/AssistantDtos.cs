@@ -6,7 +6,8 @@ public sealed class AssistantTurn
 {
     [Required, RegularExpression("^(user|assistant)$")]
     public string Role { get; set; } = "user";
-    [Required, StringLength(3000, MinimumLength = 1)]
+    // Replies can be much longer than questions: 3000 here made every message after a long reply fail.
+    [Required, StringLength(12000, MinimumLength = 1)]
     public string Content { get; set; } = "";
 }
 public sealed class AssistantChatRequest
@@ -17,6 +18,10 @@ public sealed class AssistantChatRequest
     public AssistantTurn[]? History { get; set; }
     public AssistantTripContext? Context { get; set; }
     public bool Voice { get; set; }
+}
+public sealed class AssistantRealtimeRequest
+{
+    public AssistantTripContext? Context { get; set; }
 }
 /// <summary>
 /// What the mobile app knows about the pilgrim's trip. It is supplied by the client,
@@ -36,6 +41,9 @@ public sealed class AssistantTripContext
     public bool? PaymentVerified { get; set; }
     [RegularExpression("^(ihram|tawaf|sai|halq)$")] public string? ManasekStep { get; set; }
     [Range(0, 7)] public int? TawafRound { get; set; }
+    [Range(0, 7)] public int? SaiRound { get; set; }
+    [StringLength(20)] public string? Gender { get; set; }
+    [StringLength(80)] public string? Room { get; set; }
 }
 public sealed record AssistantReply(string Reply, IReadOnlyList<string> Actions);
 public sealed class AssistantSpeechRequest

@@ -22,7 +22,11 @@ public sealed class ValidateCsrfUnlessDevAttribute : Attribute, IAsyncAuthorizat
         if (!context.HttpContext.Request.Headers.ContainsKey("Origin")) return;
         var antiforgery = context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>();
         try { await antiforgery.ValidateRequestAsync(context.HttpContext); }
-        catch { context.Result = new StatusCodeResult(400); }
+        catch (AntiforgeryValidationException)
+        {
+            // The code lets the app tell an expired token from a validation error.
+            context.Result = new BadRequestObjectResult(new { code = "CSRF_EXPIRED" });
+        }
     }
 }
 
@@ -37,7 +41,7 @@ public sealed class AssistantController(IVoiceAssistantService service, IAntifor
         csrfToken = antiforgery.GetAndStoreTokens(HttpContext).RequestToken
     });
 
-    [HttpPost("chat"), AllowAnonymous, ValidateCsrfUnlessDev, RequestSizeLimit(32768)]
+    [HttpPost("chat"), AllowAnonymous, ValidateCsrfUnlessDev, RequestSizeLimit(65536)]
     public Task<IActionResult> Chat(AssistantChatRequest input, CancellationToken ct) => Guard(async () =>
     {
         if (string.IsNullOrWhiteSpace(input.Message) || (input.History ?? []).Any(turn => turn == null || string.IsNullOrWhiteSpace(turn.Content)))
@@ -52,10 +56,19 @@ public sealed class AssistantController(IVoiceAssistantService service, IAntifor
     public Task<IActionResult> Transcribe(IFormFile file, CancellationToken ct) => Guard(async () =>
     {
         Console.WriteLine($"[Ruwad] transcribe: name={file.FileName} type={file.ContentType} size={file.Length}");
-        var formats = new[] { "audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/mpeg" };
+        var formats = new[] { "audio/webm", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/ogg", "audio/wav", "audio/mpeg" };
         if (file.Length is <= 0 or > 5 * 1024 * 1024 || !formats.Contains(file.ContentType.Split(';')[0]))
             return BadRequest(new { message = "اختر تسجيلاً صوتياً مدعوماً لا يتجاوز 5 ميغابايت." });
         return Ok(new { text = await service.TranscribeAsync(file, ct) });
+    }, ct);
+
+    /// <summary>Opens a live voice conversation: returns a one-minute token, never the OpenAI key.</summary>
+    /// <remarks>Each call is billed. Before production, remove AllowAnonymous if the app signs users in.</remarks>
+    [HttpPost("realtime"), AllowAnonymous, ValidateCsrfUnlessDev, RequestSizeLimit(32768)]
+    public Task<IActionResult> Realtime(AssistantRealtimeRequest input, CancellationToken ct) => Guard(async () =>
+    {
+        var caller = User.Identity?.Name ?? HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return Ok(new { token = await service.CreateRealtimeTokenAsync(input.Context, caller, ct) });
     }, ct);
 
     [HttpPost("speech"), AllowAnonymous, ValidateCsrfUnlessDev, RequestSizeLimit(32768)]
