@@ -1,4 +1,4 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -465,7 +465,17 @@ namespace RowadUmrahSystem.Web.Controllers
 
             string relativePath = "/uploads/passports/" + fileName;
 
-            var ocrResult = await _passportOcrService.ReadPassportAsync(relativePath);
+            PassportOcrResult ocrResult;
+            try
+            {
+                ocrResult = await _passportOcrService.ReadPassportAsync(relativePath);
+            }
+            catch (Exception)
+            {
+                // The picture is saved: the employee types the data.
+                ModelState.AddModelError("", "تعذرت قراءة الجواز. الرجاء إدخال البيانات يدوياً.");
+                return View("Create", new Traveler { PassportImagePath = relativePath });
+            }
 
             var traveler = new Traveler
             {

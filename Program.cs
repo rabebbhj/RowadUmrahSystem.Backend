@@ -169,6 +169,7 @@ builder.Services.AddHttpContextAccessor();
 
 builder.Services.AddScoped<PermissionService>();
 builder.Services.AddScoped<PassportOcrService>();
+builder.Services.AddHostedService<RowadUmrahSystem.Web.Services.Ocr.OcrStartupCheck>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<IAuthEmailSender, SmtpAuthEmailSender>();
