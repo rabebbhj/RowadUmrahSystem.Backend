@@ -32,7 +32,7 @@ public enum MandoubTransactionType
     /// <summary>Bonus de 4 KD à la création du compte mandoub.</summary>
     RegistrationBonus = 1,
 
-    /// <summary>Bonus de 4 KD quand le mandoub ajoute un mo3tamer.</summary>
+    /// <summary>Bonus de 3 KD quand le mandoub ajoute un mo3tamer.</summary>
     MoetamerAdded = 2,
 
     /// <summary>Bonus de 3 KD quand un user s'inscrit via le QR/lien du mandoub.</summary>
@@ -42,5 +42,8 @@ public enum MandoubTransactionType
     WithdrawalDebit = 4,
 
     /// <summary>Correction manuelle par l'admin.</summary>
-    AdminAdjustment = 5
+    AdminAdjustment = 5,
+
+    /// <summary>Bonus de 3 KD quand un mo3tamer ajouté par le mandoub paie une réservation (confirmé par la passerelle).</summary>
+    BookingCommission = 6
 }

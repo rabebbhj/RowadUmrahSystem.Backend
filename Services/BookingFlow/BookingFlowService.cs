@@ -24,9 +24,11 @@ public sealed class BookingFlowService
     private readonly BookingConfigStore _configStore;
     private readonly IAuthEmailSender _emailSender;
     private readonly ILogger<BookingFlowService> _logger;
+    private readonly RowadUmrahSystem.Web.Services.Mandoub.MandoubService _mandoubService;
 
-    public BookingFlowService(ApplicationDbContext context, BookingConfigStore configStore, IAuthEmailSender emailSender, ILogger<BookingFlowService> logger)
+    public BookingFlowService(ApplicationDbContext context, BookingConfigStore configStore, IAuthEmailSender emailSender, ILogger<BookingFlowService> logger, RowadUmrahSystem.Web.Services.Mandoub.MandoubService mandoubService)
     {
+        _mandoubService = mandoubService;
         _context = context;
         _configStore = configStore;
         _emailSender = emailSender;
@@ -291,6 +293,52 @@ public sealed class BookingFlowService
         }
     }
 
+    /// <summary>Gift (KD) put in the traveler's wallet for every booking whose payment MyFatoorah has confirmed.</summary>
+    public const decimal PaidBookingGiftKwd = 3m;
+    private const string PaidBookingGiftType = "booking_paid_gift";
+
+    /// <summary>The gift is only a bonus: the payment itself goes through the gateway. Given once per booking.</summary>
+    private async Task GrantPaidBookingGiftAsync(Booking booking)
+    {
+        try
+        {
+            if (await _context.WalletTransactions.AnyAsync(item => item.BookingId == booking.Id && item.Type == PaidBookingGiftType)) return;
+
+            var account = await _context.RewardAccounts.FirstOrDefaultAsync(item => item.UserId == booking.UserId);
+            if (account == null)
+            {
+                account = new RewardAccount
+                {
+                    UserId = booking.UserId,
+                    ReferralCode = "U" + Guid.NewGuid().ToString("N")[..7].ToUpperInvariant(),
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                };
+                _context.RewardAccounts.Add(account);
+            }
+            account.WalletBalance += PaidBookingGiftKwd;
+            account.UpdatedAt = DateTime.UtcNow;
+            _context.WalletTransactions.Add(new WalletTransaction
+            {
+                UserId = booking.UserId,
+                Amount = PaidBookingGiftKwd,
+                BalanceAfter = account.WalletBalance,
+                Type = PaidBookingGiftType,
+                Description = "هدية إتمام الحجز",
+                BookingId = booking.Id
+            });
+            await _context.SaveChangesAsync();
+
+            // The mandoub who added this traveler earns his commission on the paid booking.
+            await _mandoubService.CreditBookingCommissionAsync(booking.UserId, booking.Reference);
+        }
+        catch (Exception exception)
+        {
+            // A failed gift must never undo a confirmed payment.
+            _logger.LogError(exception, "Paid-booking gift failed for {Reference}", booking.Reference);
+        }
+    }
+
     /// <summary>
     /// Applies a status verified with the gateway (server to server; never the app's word).
     /// Paid with the right amount and reference: the booking is confirmed, beds are kept (placed
@@ -337,6 +385,7 @@ public sealed class BookingFlowService
             }
 
             if (booking.DepartureDate != null) await RebalanceAsync(booking.PackageId, booking.DepartureDate, config);
+            await GrantPaidBookingGiftAsync(booking);
             await NotifyConfirmedAsync(booking);
             return;
         }

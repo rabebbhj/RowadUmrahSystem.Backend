@@ -10,7 +10,10 @@ public sealed record MandoubConfig
     public decimal RegistrationBonusKwd { get; init; } = 4m;
 
     /// <summary>Crédit par mo3tamer ajouté par le mandoub depuis son app.</summary>
-    public decimal MoetamerAddedBonusKwd { get; init; } = 4m;
+    public decimal MoetamerAddedBonusKwd { get; init; } = 3m;
+
+    /// <summary>Crédit pour chaque réservation payée d'un mo3tamer ajouté par le mandoub.</summary>
+    public decimal BookingCommissionKwd { get; init; } = 3m;
 
     /// <summary>Crédit quand un user s'inscrit via le QR/lien du mandoub.</summary>
     public decimal UserReferralBonusKwd { get; init; } = 3m;
@@ -30,6 +33,7 @@ public sealed record MandoubConfig
         var problems = new List<string>();
         if (RegistrationBonusKwd < 0) problems.Add("RegistrationBonusKwd ne peut pas être négatif.");
         if (MoetamerAddedBonusKwd < 0) problems.Add("MoetamerAddedBonusKwd ne peut pas être négatif.");
+        if (BookingCommissionKwd < 0) problems.Add("BookingCommissionKwd ne peut pas être négatif.");
         if (UserReferralBonusKwd < 0) problems.Add("UserReferralBonusKwd ne peut pas être négatif.");
         if (MinWithdrawalKwd <= 0) problems.Add("MinWithdrawalKwd doit être positif.");
         if (MandoubReferralWelcomePoints < 0) problems.Add("MandoubReferralWelcomePoints ne peut pas être négatif.");

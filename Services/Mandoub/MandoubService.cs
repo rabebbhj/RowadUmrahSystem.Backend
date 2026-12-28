@@ -94,34 +94,6 @@ public class MandoubService
             await CreditAsync(profile, _config.RegistrationBonusKwd, MandoubTransactionType.RegistrationBonus,
                 "مكافأة فتح حساب المندوب");
 
-        // Also credit the user wallet (RewardAccount) with the same bonus
-        if (_config.RegistrationBonusKwd > 0)
-        {
-            var rewardAccount = await _context.RewardAccounts.FirstOrDefaultAsync(r => r.UserId == user.Id);
-            if (rewardAccount == null)
-            {
-                rewardAccount = new RewardAccount
-                {
-                    UserId = user.Id,
-                    ReferralCode = await GenerateUniqueUserCodeAsync(),
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                _context.RewardAccounts.Add(rewardAccount);
-            }
-            rewardAccount.WalletBalance += _config.RegistrationBonusKwd;
-            rewardAccount.UpdatedAt = DateTime.UtcNow;
-            _context.WalletTransactions.Add(new WalletTransaction
-            {
-                UserId = user.Id,
-                Amount = _config.RegistrationBonusKwd,
-                BalanceAfter = rewardAccount.WalletBalance,
-                Type = "mandoub_welcome",
-                Description = "مكافأة فتح حساب المندوب",
-            });
-            await _context.SaveChangesAsync();
-        }
-
         return (true, string.Empty, profile, tempPassword);
     }
 
@@ -183,6 +155,24 @@ public class MandoubService
                 $"إضافة معتمر: {fullName}", relatedUserId: moetamer.Id);
 
         return (true, string.Empty, moetamer.Id, tempPassword);
+    }
+
+    // ── Réservation payée d'un mo3tamer du mandoub ────────────────────────────────
+
+    /// <summary>Appelé quand la passerelle a confirmé le paiement. Une seule fois par réservation.</summary>
+    public async Task CreditBookingCommissionAsync(string travelerUserId, string bookingReference)
+    {
+        if (_config.BookingCommissionKwd <= 0) return;
+        var link = await _context.MandoubMoetamers.AsNoTracking().FirstOrDefaultAsync(m => m.UserId == travelerUserId);
+        if (link == null) return;
+        var profile = await _context.MandoubProfiles.FindAsync(link.MandoubProfileId);
+        if (profile == null || profile.Status != MandoubStatus.Active) return;
+
+        var description = $"عمولة حجز {bookingReference}";
+        if (await _context.MandoubTransactions.AnyAsync(t => t.MandoubProfileId == profile.Id
+                && t.Type == MandoubTransactionType.BookingCommission && t.Description == description)) return;
+
+        await CreditAsync(profile, _config.BookingCommissionKwd, MandoubTransactionType.BookingCommission, description, relatedUserId: travelerUserId);
     }
 
     // ── User s'inscrit via QR/lien mandoub ──────────────────────────────────────
@@ -376,6 +366,7 @@ public class MandoubService
     {
         profile.BalanceKwd += amount;
         profile.UpdatedAt = DateTime.UtcNow;
+        await MirrorToWalletAsync(profile.UserId, amount, type, description);
 
         _context.MandoubTransactions.Add(new MandoubTransaction
         {
@@ -391,11 +382,39 @@ public class MandoubService
         await _context.SaveChangesAsync();
     }
 
+    /// <summary>The mandoub balance and the wallet shown in the mobile app are the same money: every change is applied to both.</summary>
+    private async Task MirrorToWalletAsync(string userId, decimal amount, MandoubTransactionType kind, string description)
+    {
+        var account = await _context.RewardAccounts.FirstOrDefaultAsync(r => r.UserId == userId);
+        if (account == null)
+        {
+            account = new RewardAccount
+            {
+                UserId = userId,
+                ReferralCode = await GenerateUniqueUserCodeAsync(),
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _context.RewardAccounts.Add(account);
+        }
+        account.WalletBalance += amount;
+        account.UpdatedAt = DateTime.UtcNow;
+        _context.WalletTransactions.Add(new WalletTransaction
+        {
+            UserId = userId,
+            Amount = amount,
+            BalanceAfter = account.WalletBalance,
+            Type = $"mandoub_{kind}",
+            Description = description,
+        });
+    }
+
     private async Task DebitAsync(MandoubProfile profile, decimal amount,
         MandoubTransactionType type, string description)
     {
         profile.BalanceKwd -= amount;
         profile.UpdatedAt = DateTime.UtcNow;
+        await MirrorToWalletAsync(profile.UserId, -amount, type, description);
 
         _context.MandoubTransactions.Add(new MandoubTransaction
         {
